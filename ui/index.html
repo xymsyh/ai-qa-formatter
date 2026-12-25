@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 问答整理器</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Full Dual-Pane Shell -->
+  <div id="fullShell" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btnHistoryToggle" class="icon-btn" title="历史会话" aria-label="历史会话">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6h16M4 12h16M4 18h10"/>
+          </svg>
+        </button>
+        <div class="brand-mark" aria-hidden="true">
+          <span>Q</span><span>A</span>
+        </div>
+        <input id="sessionTitleInput" class="session-title-input" type="text" value="未命名问答" maxlength="80" placeholder="输入会话标题…">
+      </div>
+
+      <button id="statusPill" class="status-pill is-q" title="点击暂停或继续监听">
+        <span class="status-dot"></span>
+        <span id="statusPillText">监听中 · 等待「问」</span>
+      </button>
+
+      <div class="topbar-right">
+        <button id="btnPin" class="icon-btn" title="窗口置顶" aria-label="窗口置顶">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5V3h-9v2H8a1 1 0 0 1 1 1z"/>
+          </svg>
+        </button>
+        <button id="btnSound" class="icon-btn" title="提示音效：关" aria-label="提示音效">
+          <svg id="iconSoundOff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+            <line x1="22" y1="9" x2="16" y2="15"/>
+            <line x1="16" y1="9" x2="22" y2="15"/>
+          </svg>
+          <svg id="iconSoundOn" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+        </button>
+        <button id="btnEnterMini" class="icon-btn" title="切换迷你浮窗" aria-label="切换迷你浮窗">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2.5"/>
+            <rect x="11" y="11" width="7" height="6" rx="1.2" fill="currentColor" fill-opacity="0.22"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Collapsible History Drawer -->
+      <aside id="historyDrawer" class="history-drawer hidden">
+        <div class="drawer-header">
+          <span class="drawer-title">历史会话</span>
+          <button id="btnNewSession" class="mini-action-btn is-accent">+ 新建</button>
+        </div>
+        <div id="sessionList" class="session-list"></div>
+      </aside>
+
+      <!-- Left Pane: Captured Q&A Flow -->
+      <section id="leftPane" class="pane pane-left">
+        <div class="pane-toolbar">
+          <div class="toolbar-group">
+            <button id="btnListenToggle" class="pill-btn is-active">
+              <span class="dot-sm"></span>
+              <span id="btnListenText">暂停监听</span>
+            </button>
+            <div class="segmented" role="group" aria-label="下一条角色">
+              <span class="seg-label">下一条</span>
+              <button id="segNextQ" class="seg-btn is-q is-selected" data-role="q">问</button>
+              <button id="segNextA" class="seg-btn is-a" data-role="a">答</button>
+            </div>
+          </div>
+          <div class="toolbar-group">
+            <button id="btnUndo" class="ghost-btn" disabled title="撤销上一步删除或捕获">撤销</button>
+            <button id="btnClear" class="ghost-btn is-danger-hover" disabled title="清空当前会话内容">清空</button>
+          </div>
+        </div>
+
+        <div id="cardList" class="card-list"></div>
+      </section>
+
+      <div id="splitter" class="splitter" title="拖动调整左右栏宽度"></div>
+
+      <!-- Right Pane: Markdown Output & Preview -->
+      <section id="rightPane" class="pane pane-right">
+        <div class="pane-toolbar pane-toolbar-wrap">
+          <div id="templateTabs" class="template-tabs" role="tablist"></div>
+          <div class="toolbar-group">
+            <button id="btnToggleHeader" class="chip-toggle is-on" title="是否包含 # 标题与整理时间">标题</button>
+            <button id="btnToggleSep" class="chip-toggle is-on" title="是否在每组问答之间添加 ---">分隔线</button>
+            <button id="btnToggleShift" class="chip-toggle is-on" title="自动降级回答内的标题层级（保留相对关系，支持无限级 #）">降级标题</button>
+            <div class="segmented" role="group" aria-label="预览模式">
+              <button id="btnViewSource" class="seg-btn is-selected">源码</button>
+              <button id="btnViewPreview" class="seg-btn">预览</button>
+            </div>
+            <button id="btnExport" class="ghost-btn" title="导出为 .md 文件">导出</button>
+          </div>
+        </div>
+
+        <div class="output-stage">
+          <textarea id="mdSource" class="md-source" readonly spellcheck="false" placeholder="这里将实时显示整理后的 Markdown 全文…"></textarea>
+          <div id="mdPreview" class="md-preview hidden"></div>
+        </div>
+
+        <footer class="output-footer">
+          <div id="statsText" class="stats-text">0 组问答 · 0 条 · 0 字</div>
+          <button id="btnCopyAll" class="primary-copy-btn" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span id="btnCopyAllText">一键复制全文</span>
+          </button>
+        </footer>
+      </section>
+    </div>
+  </div>
+
+  <!-- Mini Floating HUD Shell -->
+  <div id="miniShell" class="mini-shell hidden">
+    <div class="mini-top">
+      <div class="mini-brand">
+        <span id="miniStatusDot" class="status-dot is-q"></span>
+        <span>AI 问答整理器</span>
+      </div>
+      <div class="mini-top-actions">
+        <button id="btnMiniPin" class="icon-btn icon-btn-sm" title="窗口置顶" aria-label="窗口置顶">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5V3h-9v2H8a1 1 0 0 1 1 1z"/>
+          </svg>
+        </button>
+        <button id="btnExitMini" class="icon-btn icon-btn-sm" title="展开完整视图" aria-label="展开完整视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"/>
+            <polyline points="9 21 3 21 3 15"/>
+            <line x1="21" y1="3" x2="14" y2="10"/>
+            <line x1="3" y1="21" x2="10" y2="14"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mini-center">
+      <button id="miniRoleCard" class="mini-role-card is-q" title="点击切换下一条捕获的角色">
+        <span id="miniRoleHint" class="mini-role-hint">等待复制</span>
+        <span id="miniRoleTarget" class="mini-role-target">问 · Q1</span>
+      </button>
+      <div id="miniStats" class="mini-stats">已收 0 条 · 0 组完整</div>
+      <div id="miniLastSnippet" class="mini-snippet">复制第一个问题即可自动捕获</div>
+    </div>
+
+    <div class="mini-bottom">
+      <button id="btnMiniListen" class="mini-btn-secondary">暂停</button>
+      <button id="btnMiniCopy" class="primary-copy-btn mini-btn-primary" disabled>一键复制全文</button>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="html_to_md.js"></script>
+  <script src="formatter.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
