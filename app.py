@@ -5,6 +5,7 @@ import ctypes.wintypes as wt
 import json
 import queue
 import threading
+import time
 from pathlib import Path
 
 import webview
@@ -160,11 +161,15 @@ class BridgeApi:
                 listening = self._listening
             if win is None or not ready or not listening:
                 continue
-            encoded = json.dumps(payload, ensure_ascii=False)
-            try:
-                win.evaluate_js(f"window.__onClipboardEvent({encoded})")
-            except Exception:
-                pass
+            encoded = json.dumps(payload, ensure_ascii=True)
+            js_call = f"window.__onClipboardEvent({encoded})"
+            for attempt in range(2):
+                try:
+                    win.evaluate_js(js_call)
+                    break
+                except Exception:
+                    if attempt == 0:
+                        time.sleep(0.08)
 
 
 def main() -> None:

@@ -133,7 +133,7 @@ def parse_cf_html(raw: bytes) -> str:
     return decoded.strip()
 
 
-def _open_clipboard_with_retry(retries: int = 12, delay_s: float = 0.02) -> bool:
+def _open_clipboard_with_retry(retries: int = 25, delay_s: float = 0.02) -> bool:
     for _ in range(retries):
         if user32.OpenClipboard(None):
             return True
@@ -221,8 +221,11 @@ class ClipboardWatcher:
     def __init__(self, on_change: Callable[[dict[str, object]], None]) -> None:
         self._on_change = on_change
         self._thread: threading.Thread | None = None
+        self._poll_thread: threading.Thread | None = None
         self._hwnd: wt.HWND | None = None
         self._ready = threading.Event()
+        self._stop_event = threading.Event()
+        self._wake_event = threading.Event()
         self._lock = threading.Lock()
         self._last_seq: int = int(user32.GetClipboardSequenceNumber())
         self._suppress_hash: str = ""
@@ -233,26 +236,35 @@ class ClipboardWatcher:
         if self._thread and self._thread.is_alive():
             return
         self._ready.clear()
+        self._stop_event.clear()
+        self._wake_event.clear()
         self._last_seq = int(user32.GetClipboardSequenceNumber())
         self._thread = threading.Thread(target=self._run_loop, name="win-clipboard-watcher", daemon=True)
         self._thread.start()
         self._ready.wait(timeout=3.0)
+        self._poll_thread = threading.Thread(target=self._poll_loop, name="win-clipboard-reader", daemon=True)
+        self._poll_thread.start()
 
     def stop(self) -> None:
+        self._stop_event.set()
+        self._wake_event.set()
         hwnd = self._hwnd
         if hwnd:
             user32.PostMessageW(hwnd, WM_STOP_WATCH, 0, 0)
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+        if self._poll_thread and self._poll_thread.is_alive():
+            self._poll_thread.join(timeout=2.0)
         self._hwnd = None
 
     def write_text_suppressed(self, text: str) -> bool:
         with self._lock:
             self._suppress_hash = _hash_text(text)
-            self._suppress_until = time.monotonic() + 1.0
+            self._suppress_until = time.monotonic() + 1.5
         ok = write_clipboard_text(text)
-        with self._lock:
-            self._last_seq = int(user32.GetClipboardSequenceNumber())
+        if ok:
+            with self._lock:
+                self._last_seq = int(user32.GetClipboardSequenceNumber())
         return ok
 
     def _run_loop(self) -> None:
@@ -261,7 +273,8 @@ class ClipboardWatcher:
 
         def wnd_proc(hwnd: wt.HWND, msg: int, wparam: int, lparam: int) -> int:
             if msg == WM_CLIPBOARDUPDATE:
-                self._handle_update()
+                # Never block the Win32 message pump; wake the reader thread immediately.
+                self._wake_event.set()
                 return 0
             if msg == WM_STOP_WATCH:
                 user32.RemoveClipboardFormatListener(hwnd)
@@ -301,22 +314,72 @@ class ClipboardWatcher:
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
 
-    def _handle_update(self) -> None:
-        seq = int(user32.GetClipboardSequenceNumber())
-        with self._lock:
-            if seq == self._last_seq:
+    def _poll_loop(self) -> None:
+        # Wakes instantly on WM_CLIPBOARDUPDATE and falls back to lock-free sequence polling
+        # every 120ms so missed notifications or transient clipboard locks never drop copies.
+        failed_seq = -1
+        failed_attempts = 0
+        while not self._stop_event.is_set():
+            woke_by_event = self._wake_event.wait(timeout=0.12)
+            self._wake_event.clear()
+            if self._stop_event.is_set():
                 return
-            self._last_seq = seq
-            suppress_hash = self._suppress_hash
-            suppress_until = self._suppress_until
 
-        payload = read_clipboard_payload()
-        if not payload.get("ok"):
-            return
+            seq = int(user32.GetClipboardSequenceNumber())
+            with self._lock:
+                last_seq = self._last_seq
+            if seq == last_seq:
+                continue
 
-        text = str(payload.get("text", ""))
-        if suppress_hash and time.monotonic() <= suppress_until and _hash_text(text) == suppress_hash:
-            return
+            # Brief settle for multi-step writers (EmptyClipboard -> SetClipboardData TEXT/HTML).
+            if woke_by_event:
+                for _ in range(2):
+                    time.sleep(0.025)
+                    next_seq = int(user32.GetClipboardSequenceNumber())
+                    if next_seq == seq:
+                        break
+                    seq = next_seq
 
-        payload["seq"] = seq
-        self._on_change(payload)
+            payload = read_clipboard_payload()
+            if not payload.get("ok"):
+                if seq == failed_seq:
+                    failed_attempts += 1
+                else:
+                    failed_seq = seq
+                    failed_attempts = 1
+                if failed_attempts >= 8:
+                    with self._lock:
+                        self._last_seq = seq
+                    failed_seq = -1
+                    failed_attempts = 0
+                else:
+                    time.sleep(0.04)
+                    self._wake_event.set()
+                continue
+
+            failed_seq = -1
+            failed_attempts = 0
+
+            # If we caught the transient empty state right after EmptyClipboard, wait briefly and re-check.
+            if (
+                not str(payload.get("text", "")).strip()
+                and not str(payload.get("html", "")).strip()
+                and not payload.get("hasImage")
+                and not payload.get("hasFiles")
+            ):
+                time.sleep(0.04)
+                if int(user32.GetClipboardSequenceNumber()) != seq:
+                    self._wake_event.set()
+                    continue
+
+            with self._lock:
+                self._last_seq = seq
+                suppress_hash = self._suppress_hash
+                suppress_until = self._suppress_until
+
+            text = str(payload.get("text", ""))
+            if suppress_hash and time.monotonic() <= suppress_until and _hash_text(text) == suppress_hash:
+                continue
+
+            payload["seq"] = seq
+            self._on_change(payload)

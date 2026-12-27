@@ -37,7 +37,7 @@
       "segNextQ", "segNextA", "btnUndo", "btnClear", "cardList",
       "templateTabs", "btnToggleHeader", "btnToggleSep", "btnToggleShift", "btnViewSource", "btnViewPreview",
       "btnExport", "mdSource", "mdPreview", "statsText", "btnCopyAll", "btnCopyAllText",
-      "miniStatusDot", "btnMiniPin", "btnExitMini", "miniRoleCard", "miniRoleHint",
+      "miniStatusDot", "btnMiniNewSession", "btnMiniPin", "btnExitMini", "miniRoleCard", "miniRoleHint",
       "miniRoleTarget", "miniStats", "miniLastSnippet", "btnMiniListen", "btnMiniCopy",
       "toast",
     ];
@@ -555,7 +555,28 @@
     renderAll();
   }
 
-  function createSession() {
+  async function ensureListeningActive() {
+    if (state.listening) return false;
+    const bridge = api();
+    if (bridge) {
+      const res = await bridge.set_listening(true);
+      state.listening = Boolean(res.listening);
+    } else {
+      state.listening = true;
+    }
+    return state.listening;
+  }
+
+  async function createSession() {
+    const current = getActiveSession();
+    if (current.items.length === 0 && current.title === "未命名问答") {
+      current.nextRole = "q";
+      const resumed = await ensureListeningActive();
+      renderAll();
+      showToast(resumed ? "当前已是新会话，已恢复监听" : "当前已是新会话", "");
+      return;
+    }
+
     const now = nowIso();
     const session = {
       id: uid(),
@@ -571,9 +592,10 @@
     state.undoStack = [];
     state.clearConfirming = false;
     state.lastCapturedHash = "";
+    const resumed = await ensureListeningActive();
     saveNow();
     renderAll();
-    showToast("已新建会话", "");
+    showToast(resumed ? "已新建会话并恢复监听" : "已新建会话", "");
   }
 
   function deleteSession(sessionId) {
@@ -941,6 +963,7 @@
       renderHistory();
     });
     dom.btnNewSession.addEventListener("click", createSession);
+    dom.btnMiniNewSession.addEventListener("click", createSession);
 
     dom.sessionTitleInput.addEventListener("input", () => {
       const s = getActiveSession();
